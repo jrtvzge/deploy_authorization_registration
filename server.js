@@ -1,5 +1,5 @@
 const express = require("express");
-const mysql = require("mysql2");
+const { Pool } = require("pg");
 const cors = require("cors");
 
 const app = express();
@@ -7,37 +7,26 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-let db;
-
-const connection = mysql.createConnection({
-  host: "localhost",
-  user: "root",
-  password: "301106"
+// 🔥 подключение к PostgreSQL (Render)
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: {
+    rejectUnauthorized: false
+  }
 });
 
-connection.query("CREATE DATABASE IF NOT EXISTS deploy_authorization_registration", (err) => {
-  if (err) throw err;
-  console.log("Database ready");
+// ✅ создаём таблицу если нет
+pool.query(`
+  CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username TEXT,
+    password TEXT
+  )
+`).then(() => {
+  console.log("✅ Table ready");
+}).catch(err => console.log(err));
 
-  db = mysql.createConnection({
-    host: "localhost",
-    user: "root",
-    password: "301106",
-    database: "deploy_authorization_registration"
-  });
-
-  db.query(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      username VARCHAR(255),
-      password VARCHAR(255)
-    )
-  `, (err) => {
-    if (err) throw err;
-    console.log("Table ready");
-  });
-});
-
+// 🌐 фронт прямо в сервере
 app.get("/", (req, res) => {
   res.send(`
     <h2>Register</h2>
@@ -99,7 +88,6 @@ app.get("/", (req, res) => {
       });
     }
 
-    // 🔥 ВОТ ГЛАВНОЕ ИСПРАВЛЕНИЕ
     window.onload = function() {
       loadUsers();
     }
@@ -107,53 +95,53 @@ app.get("/", (req, res) => {
   `);
 });
 
-app.post("/register", (req, res) => {
-  if (!db) return res.send("DB not ready");
-
+// ✅ регистрация
+app.post("/register", async (req, res) => {
   const { username, password } = req.body;
 
-  db.query(
-    "INSERT INTO users (username, password) VALUES (?, ?)",
-    [username, password],
-    (err) => {
-      if (err) {
-        console.log(err);
-        return res.send(err);
-      }
-      res.send({ ok: true });
-    }
-  );
+  try {
+    await pool.query(
+      "INSERT INTO users (username, password) VALUES ($1, $2)",
+      [username, password]
+    );
+
+    res.send({ ok: true });
+  } catch (err) {
+    console.log(err);
+    res.status(500).send(err);
+  }
 });
 
-app.post("/login", (req, res) => {
-  if (!db) return res.send("DB not ready");
-
+// ✅ логин
+app.post("/login", async (req, res) => {
   const { username, password } = req.body;
 
-  db.query(
-    "SELECT * FROM users WHERE username=? AND password=?",
-    [username, password],
-    (err, result) => {
-      if (err) return res.send(err);
+  try {
+    const result = await pool.query(
+      "SELECT * FROM users WHERE username=$1 AND password=$2",
+      [username, password]
+    );
 
-      if (result.length > 0) {
-        res.send({ success: true });
-      } else {
-        res.send({ success: false });
-      }
+    if (result.rows.length > 0) {
+      res.send({ success: true });
+    } else {
+      res.send({ success: false });
     }
-  );
+  } catch (err) {
+    res.status(500).send(err);
+  }
 });
 
-app.get("/users", (req, res) => {
-  if (!db) return res.send("DB not ready");
-
-  db.query("SELECT * FROM users", (err, result) => {
-    if (err) return res.send(err);
-    res.send(result);
-  });
+// ✅ список пользователей
+app.get("/users", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT * FROM users");
+    res.send(result.rows);
+  } catch (err) {
+    res.status(500).send(err);
+  }
 });
 
 app.listen(process.env.PORT || 3000, () => {
-  console.log("http://localhost:3000");
+  console.log("🚀 Server started");
 });
